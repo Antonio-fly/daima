@@ -29,13 +29,15 @@ from desktop_tools import DesktopTools, TodayBoard
 from calendar_store import lunar_labels, official_day
 
 APP_NAME = '牛马便签'
+APP_VERSION = '1.0.1'
 CATEGORIES = [('工作','#33a2e6'),('生活','#43ad5c'),('学习','#9d65dd'),('待办','#f9ac23'),('灵感','#ef7094'),('个人成长','#f1c841')]
 NOTE_COLORS = ['#d7eafe','#ffebaa','#ffd3df','#dcf4db','#f0dcff','#fff9db','#f5f8ed']
 
 
 def asset(filename):
     base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
-    return str(base / 'assets' / filename)
+    packaged = base / 'assets' / filename
+    return str(packaged if packaged.exists() else base / filename)
 
 
 def data_dir():
@@ -527,7 +529,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.store=Store();self.icon=QIcon(asset('icon.ico'))
-        self.setWindowIcon(self.icon);self.setWindowTitle('牛马便签 · 日历与桌面笔记')
+        self.setWindowIcon(self.icon);self.setWindowTitle(f'{APP_NAME} v{APP_VERSION} · 日历与桌面笔记')
         self.resize(1290,785);self.setMinimumSize(1020,610)
         self.stickies={};self.hidden_stickies=[];self.mode='active';self.selected_category='全部';self.quit_real=False
         root=QWidget();root.setObjectName('root');self.setCentralWidget(root)
@@ -550,7 +552,13 @@ class MainWindow(QMainWindow):
         sl.addStretch(1)
         new=QPushButton('＋  新建便签');new.setObjectName('primary');new.clicked.connect(self.new_note);sl.addWidget(new)
         settings=QPushButton('⚙  隐藏到系统托盘');settings.setObjectName('nav');settings.clicked.connect(self.hide_all);sl.addWidget(settings)
-        self.stack=QStackedWidget();main.addWidget(self.stack,1)
+        workspace = QVBoxLayout()
+        main.addLayout(workspace, 1)
+        desktop_bar = QHBoxLayout()
+        workspace.addLayout(desktop_bar)
+        desktop_bar.addStretch()
+        self.stack = QStackedWidget()
+        workspace.addWidget(self.stack, 1)
         notespage=QWidget();self.stack.addWidget(notespage)
         nl=QVBoxLayout(notespage);nl.setContentsMargins(0,0,0,0)
         heading=QHBoxLayout();nl.addLayout(heading)
@@ -581,15 +589,22 @@ class MainWindow(QMainWindow):
         self.board = TodayBoard(self)
         self.stack.addWidget(self.board)
         self.desktop = DesktopTools(self)
-        companion = QPushButton('🐮  牛马搭档')
-        companion.setObjectName('nav')
+        deadline_button = QPushButton('截止日倒计时贴纸')
+        deadline_button.clicked.connect(self.desktop.manage)
+        desktop_bar.addWidget(deadline_button)
+        companion = QPushButton()
         companion.setCheckable(True)
-        companion.setChecked(self.desktop.companion_action.isChecked())
-        companion.toggled.connect(self.desktop.companion_action.setChecked)
-        # Closing from the desktop card synchronizes the sidebar and tray.
-        self.desktop.companion_action.changed.connect(
-            lambda: companion.setChecked(self.desktop.companion_action.isChecked()))
-        sl.insertWidget(sl.count() - 2, companion)
+        companion.toggled.connect(lambda checked: self.desktop.companion_action.setChecked(checked))
+
+        def sync_companion_button():
+            enabled = self.desktop.companion_action.isChecked()
+            with QSignalBlocker(companion):
+                companion.setChecked(enabled)
+            companion.setText('牛马搭档：' + ('已开启' if enabled else '已关闭'))
+
+        self.desktop.companion_action.toggled.connect(sync_companion_button)
+        sync_companion_button()
+        desktop_bar.addWidget(companion)
         self.tray=QSystemTrayIcon(self.icon,self)
         menu=QMenu();a=menu.addAction('显示主窗口');a.triggered.connect(self.show_normal)
         b=menu.addAction('新建便签');b.triggered.connect(lambda: self.new_note(use_calendar=False))
@@ -599,7 +614,7 @@ class MainWindow(QMainWindow):
         reminders.triggered.connect(self.calendar_page.notifications)
         menu.insertAction(a, self.desktop.companion_action)
         deadline_action = QAction('截止日贴纸', self)
-        deadline_action.triggered.connect(self.desktop.manage)
+        deadline_action.triggered.connect(lambda: (self.show_normal(), self.desktop.manage()))
         menu.insertAction(a, deadline_action)
         board_action = QAction('今日便签墙', self)
         board_action.triggered.connect(lambda: (self.show_normal(), self.show_board()))
@@ -632,7 +647,7 @@ class MainWindow(QMainWindow):
         self.style_app()
         if not self.store.all('all'):self.store.add('欢迎使用牛马便签','工作')
         self.reload_list();self.refresh_calendar()
-        self.show_calendar()
+        self.show_board()
         QTimer.singleShot(0, self.desktop.start)
         QTimer.singleShot(0, self.calendar_page.fetch_subscription)
         QTimer.singleShot(0, self.calendar_page.check_notifications)
@@ -835,7 +850,7 @@ def main():
     if sys.platform=='win32':
         try:ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('NiuMa.Notes.1')
         except Exception:pass
-    app=QApplication(sys.argv);app.setQuitOnLastWindowClosed(False);app.setApplicationName(APP_NAME)
+    app=QApplication(sys.argv);app.setQuitOnLastWindowClosed(False);app.setApplicationName(APP_NAME);app.setApplicationVersion(APP_VERSION)
     app.setWindowIcon(QIcon(asset('icon.ico')))
     win=MainWindow();win.show()
     sys.exit(app.exec())

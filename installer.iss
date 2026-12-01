@@ -1,5 +1,5 @@
 #define MyAppName "牛马便签"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppExeName "NiuMaNotes.exe"
 [Setup]
 AppId={{00F831B8-CA58-4866-92A8-23BA2B2013A8}
@@ -8,12 +8,14 @@ AppVersion={#MyAppVersion}
 DefaultDirName={autopf}\NiuMaNotes
 DefaultGroupName={#MyAppName}
 OutputDir=dist\installer
-OutputBaseFilename=牛马便签_安装程序_v1.0.0
+OutputBaseFilename=NiuMaNotes-Setup-v{#MyAppVersion}
 Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
 SetupIconFile=assets\icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
+CloseApplications=yes
+CloseApplicationsFilter=*.exe,*.dll,*.pyd
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible

@@ -6,7 +6,7 @@ from PySide6.QtCore import QDateTime, QMimeData, QPoint, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QDrag
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDateTimeEdit, QDialog, QDialogButtonBox,
-    QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMenu, QMessageBox, QPushButton, QTextEdit, QVBoxLayout, QWidget,
 )
 
@@ -99,7 +99,10 @@ class TodayBoard(QWidget):
         self.date_label = QLabel()
         bar.addWidget(self.date_label)
         bar.addStretch()
-        button('截止日贴纸', bar, lambda: owner.desktop.manage())
+        button('加入已有便签', bar, self.add_existing)
+        self.empty_hint = QLabel('今天还没有便签。可以添加新便签，或把已有便签改到今天。')
+        self.empty_hint.setWordWrap(True)
+        layout.addWidget(self.empty_hint)
         columns = QHBoxLayout()
         layout.addLayout(columns, 1)
         self.lists = {}
@@ -138,6 +141,7 @@ class TodayBoard(QWidget):
             self.lists[lane].addItem(item)
             if note['id'] == selected[lane]:
                 self.lists[lane].setCurrentItem(item)
+        self.empty_hint.setVisible(not any(view.count() for view in self.lists.values()))
         for lane, label in self.headings.items():
             label.setText(f'{LANES[lane]} · {self.lists[lane].count()}')
 
@@ -158,6 +162,25 @@ class TodayBoard(QWidget):
                 view.setFocus()
                 break
         return True
+
+    def add_existing(self):
+        today = datetime.now().date().isoformat()
+        candidates = [note for note in self.owner.store.all('active') if note['note_date'] != today]
+        if not candidates:
+            QMessageBox.information(self, '加入已有便签', '当前没有其他日期的未归档便签。')
+            return
+        dialog = QInputDialog(self)
+        dialog.setWindowTitle('加入已有便签')
+        dialog.setLabelText('选择一条便签。原便签的日期将改为今天，并移入「现在做」。')
+        dialog.setComboBoxItems([
+            f"{index}. {note['title']} · {note['note_date']}"
+            for index, note in enumerate(candidates, 1)
+        ])
+        if dialog.exec():
+            index = int(dialog.textValue().split('.', 1)[0]) - 1
+            self.owner.store.update(candidates[index]['id'], note_date=today, board_lane='doing')
+            self.owner.reload_list()
+            self.owner.refresh_calendar()
 
     def add_note(self, lane):
         self.owner.new_note(note_date=datetime.now().date().isoformat(), board_lane=lane)
@@ -239,7 +262,7 @@ class DeadlineCard(FloatingCard):
         self.record = record
         super().__init__(tools.owner, '截止日贴纸', self.save_position)
         self.setFixedWidth(276)
-        button('编辑', self.bar, lambda: tools.edit(record=self.record))
+        button('编辑', self.bar, lambda: tools.edit(record=self.record, parent=self))
         close = button('×', self.bar, self.close)
         close.setAccessibleName('隐藏截止日贴纸')
         self.title = QLabel()
@@ -383,6 +406,7 @@ class DesktopTools:
             self.cards[record['id']] = card
         card.place(record.get('position'), offset)
         card.show()
+        card.raise_()
 
     def tick(self):
         if self.owner.stack.currentWidget() is self.owner.board:
@@ -402,6 +426,7 @@ class DesktopTools:
                 self.companion = CompanionCard(self)
             self.companion.place(self.settings.setting('companion_position', None))
             self.companion.show()
+            self.companion.raise_()
             self.companion.tick(self.records())
         elif self.companion:
             self.companion.hide()
@@ -420,7 +445,7 @@ class DesktopTools:
                           deadline=(occurrence.start if occurrence else now + timedelta(days=1)).isoformat(timespec='minutes'),
                           steps=[], visible=True)
         dialog = QDialog(parent or self.owner)
-        dialog.setWindowTitle('截止日贴纸')
+        dialog.setWindowTitle('截止日倒计时贴纸')
         dialog.resize(470, 310)
         form = QFormLayout(dialog)
         title = QLineEdit(record['title'])
@@ -469,7 +494,7 @@ class DesktopTools:
 
     def manage(self):
         dialog = QDialog(self.owner)
-        dialog.setWindowTitle('截止日贴纸')
+        dialog.setWindowTitle('截止日倒计时贴纸')
         dialog.resize(500, 360)
         layout = QVBoxLayout(dialog)
         listing = QListWidget()
@@ -479,9 +504,10 @@ class DesktopTools:
 
         def refresh():
             listing.clear()
+            now = datetime.now()
             for entry in sorted(self.records(), key=lambda item: item['deadline']):
                 visibility = '显示中' if entry['visible'] else '已隐藏'
-                item = QListWidgetItem(f'{entry["title"]}\n{entry["deadline"].replace("T", " ")} · {visibility}')
+                item = QListWidgetItem(f'{entry["title"]}\n{countdown(datetime.fromisoformat(entry["deadline"]), now)} · {visibility}')
                 item.setData(ROLE, entry['id'])
                 listing.addItem(item)
 
@@ -505,7 +531,20 @@ class DesktopTools:
                 refresh()
 
         button('＋ 新建', bar, add)
-        button('编辑／显示', bar, edit_selected)
+        def toggle_selected():
+            if record := selected():
+                record['visible'] = not record['visible']
+                self.save(record)
+                if card := self.cards.get(record['id']):
+                    card.record = record
+                    if not record['visible']:
+                        card.hide()
+                if record['visible']:
+                    self.present(record, 120 + 54 * len(self.cards))
+                refresh()
+
+        button('编辑', bar, edit_selected)
+        button('显示／隐藏', bar, toggle_selected)
         button('删除', bar, remove)
         button('关闭', bar, dialog.accept)
         listing.itemActivated.connect(edit_selected)
